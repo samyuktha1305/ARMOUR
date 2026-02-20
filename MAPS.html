@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+</head>
+<body>
+  <div id="map" style="height: 600px;"></div>
+  
+  <script>
+    // NO API KEY NEEDED!
+    const map = L.map('map').setView([17.3850, 78.4867], 13);
+    
+    // Just use the tile URL directly
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      maxZoom: 19,
+      attribution: '© OpenStreetMap contributors'
+    }).addTo(map);
+    
+    // Add markers, zones, routes - all free!
+    L.marker([17.3850, 78.4867]).addTo(map)
+      .bindPopup('Hyderabad');
+  </script>
+</body>
+</html>
