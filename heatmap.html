@@ -1,0 +1,264 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Armour - Heatmap with Separate Colors</title>
+  
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="https://unpkg.com/leaflet.heat@0.2.0/dist/leaflet-heat.js"></script>
+  
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body { font-family: Arial, sans-serif; }
+    #map { height: 100vh; width: 100%; }
+    
+    .legend {
+      position: absolute;
+      top: 20px;
+      right: 20px;
+      background: white;
+      padding: 15px;
+      border-radius: 8px;
+      box-shadow: 0 2px 10px rgba(0,0,0,0.3);
+      z-index: 1000;
+    }
+    
+    .legend h3 { margin: 0 0 10px 0; font-size: 16px; }
+    
+    .legend-item {
+      display: flex;
+      align-items: center;
+      margin: 8px 0;
+      cursor: pointer;
+    }
+    
+    .legend-item input { margin-right: 8px; }
+    .legend-color { width: 20px; height: 20px; margin-right: 8px; border-radius: 3px; }
+    
+    .controls {
+      position: absolute;
+      bottom: 20px;
+      left: 20px;
+      background: white;
+      padding: 15px;
+      border-radius: 8px;
+      box-shadow: 0 2px 10px rgba(0,0,0,0.3);
+      z-index: 1000;
+    }
+    
+    button {
+      padding: 10px 15px;
+      margin: 5px;
+      border: none;
+      border-radius: 5px;
+      cursor: pointer;
+      font-weight: bold;
+    }
+    
+    .btn-track { background: #28a745; color: white; }
+    .btn-stop { background: #dc3545; color: white; }
+    .btn-refresh { background: #007bff; color: white; }
+  </style>
+</head>
+<body>
+  <div id="map"></div>
+  
+  <div class="legend">
+    <h3>🗺️ Heatmap Layers</h3>
+    <div class="legend-item">
+      <input type="checkbox" id="safeLayer" checked onchange="toggleLayer('safe')">
+      <div class="legend-color" style="background: green;"></div>
+      <span>Safe Zones</span>
+    </div>
+    <div class="legend-item">
+      <input type="checkbox" id="cautionLayer" checked onchange="toggleLayer('caution')">
+      <div class="legend-color" style="background: yellow;"></div>
+      <span>Caution Zones</span>
+    </div>
+    <div class="legend-item">
+      <input type="checkbox" id="unsafeLayer" checked onchange="toggleLayer('unsafe')">
+      <div class="legend-color" style="background: red;"></div>
+      <span>Unsafe Zones</span>
+    </div>
+    <div class="legend-item">
+      <input type="checkbox" id="overlapLayer" checked onchange="toggleLayer('overlap')">
+      <div class="legend-color" style="background: purple;"></div>
+      <span>Overlaps</span>
+    </div>
+  </div>
+  
+  <div class="controls">
+    <button class="btn-track" onclick="startTracking()">📍 Start</button>
+    <button class="btn-stop" onclick="stopTracking()">⏹️ Stop</button>
+    <button class="btn-refresh" onclick="updateHeatmaps()">🔄 Refresh</button>
+  </div>
+
+  <script>
+    const map = L.map('map').setView([17.4435, 78.3772], 12);
+    
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      maxZoom: 19,
+      attribution: '© OpenStreetMap'
+    }).addTo(map);
+    
+    let watchId = null;
+    let heatmapLayers = { safe: null, caution: null, unsafe: null, overlap: null };
+    let overlapMarkers = [];
+    
+    function startTracking() {
+      if (!navigator.geolocation) {
+        alert('Geolocation not supported');
+        return;
+      }
+      
+      watchId = navigator.geolocation.watchPosition(
+        (position) => {
+          const lat = position.coords.latitude;
+          const lng = position.coords.longitude;
+          
+          fetch('http://localhost:5000/api/location', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              latitude: lat,
+              longitude: lng,
+              accuracy: position.coords.accuracy,
+              speed: position.coords.speed || 0,
+              timestamp: new Date().toISOString()
+            })
+          })
+          .then(res => res.json())
+          .then(data => {
+            console.log('Sent to backend:', data);
+            updateHeatmaps();
+          })
+          .catch(err => console.error('Backend error:', err));
+        },
+        (error) => console.error('Location error:', error),
+        { enableHighAccuracy: true, maximumAge: 0 }
+      );
+    }
+    
+    function stopTracking() {
+      if (watchId) {
+        navigator.geolocation.clearWatch(watchId);
+        watchId = null;
+      }
+    }
+    
+    function updateHeatmaps() {
+      fetch('http://localhost:5000/api/heatmap')
+        .then(res => res.json())
+        .then(data => {
+          // Clear existing layers
+          Object.keys(heatmapLayers).forEach(key => {
+            if (heatmapLayers[key]) map.removeLayer(heatmapLayers[key]);
+          });
+          
+          // Safe zone (green)
+          if (data.safe && data.safe.length > 0) {
+            const safePoints = data.safe.map(p => [p.lat, p.lng, 0.8]);
+            heatmapLayers.safe = L.heatLayer(safePoints, {
+              radius: 25,
+              blur: 15,
+              maxZoom: 17,
+              gradient: {0.0: 'lime', 0.5: 'green', 1.0: 'darkgreen'}
+            });
+            if (document.getElementById('safeLayer').checked) {
+              heatmapLayers.safe.addTo(map);
+            }
+          }
+          
+          // Caution zone (yellow)
+          if (data.caution && data.caution.length > 0) {
+            const cautionPoints = data.caution.map(p => [p.lat, p.lng, 0.8]);
+            heatmapLayers.caution = L.heatLayer(cautionPoints, {
+              radius: 25,
+              blur: 15,
+              maxZoom: 17,
+              gradient: {0.0: 'yellow', 0.5: 'orange', 1.0: 'darkorange'}
+            });
+            if (document.getElementById('cautionLayer').checked) {
+              heatmapLayers.caution.addTo(map);
+            }
+          }
+          
+          // Unsafe zone (red)
+          if (data.unsafe && data.unsafe.length > 0) {
+            const unsafePoints = data.unsafe.map(p => [p.lat, p.lng, 0.8]);
+            heatmapLayers.unsafe = L.heatLayer(unsafePoints, {
+              radius: 25,
+              blur: 15,
+              maxZoom: 17,
+              gradient: {0.0: 'red', 0.5: 'darkred', 1.0: 'maroon'}
+            });
+            if (document.getElementById('unsafeLayer').checked) {
+              heatmapLayers.unsafe.addTo(map);
+            }
+          }
+          
+          fetchOverlaps();
+        })
+        .catch(err => console.error('Heatmap error:', err));
+    }
+    
+    function fetchOverlaps() {
+      fetch('http://localhost:5000/api/overlaps')
+        .then(res => res.json())
+        .then(data => {
+          // Clear overlap markers
+          overlapMarkers.forEach(m => map.removeLayer(m));
+          overlapMarkers = [];
+          
+          if (heatmapLayers.overlap) map.removeLayer(heatmapLayers.overlap);
+          
+          if (data.overlaps && data.overlaps.length > 0) {
+            const overlapPoints = data.overlaps.map(p => [p.lat, p.lng, 1.0]);
+            heatmapLayers.overlap = L.heatLayer(overlapPoints, {
+              radius: 30,
+              blur: 20,
+              maxZoom: 17,
+              gradient: {0.0: 'purple', 0.5: 'magenta', 1.0: 'darkviolet'}
+            });
+            if (document.getElementById('overlapLayer').checked) {
+              heatmapLayers.overlap.addTo(map);
+            }
+            
+            // Add markers for overlaps
+            data.overlaps.forEach(overlap => {
+              const marker = L.circleMarker([overlap.lat, overlap.lng], {
+                radius: 8,
+                fillColor: 'purple',
+                color: 'white',
+                weight: 2,
+                opacity: 1,
+                fillOpacity: 0.8
+              }).addTo(map).bindPopup(`⚠️ Overlap: ${overlap.types.join(' + ')}`);
+              overlapMarkers.push(marker);
+            });
+          }
+        })
+        .catch(err => console.error('Overlap error:', err));
+    }
+    
+    function toggleLayer(layerName) {
+      const layer = heatmapLayers[layerName];
+      const checkbox = document.getElementById(layerName + 'Layer');
+      
+      if (layer) {
+        if (checkbox.checked) {
+          map.addLayer(layer);
+        } else {
+          map.removeLayer(layer);
+        }
+      }
+    }
+    
+    // Auto-refresh every 5 seconds
+    setInterval(updateHeatmaps, 5000);
+    setTimeout(updateHeatmaps, 1000);
+  </script>
+</body>
+</html>
